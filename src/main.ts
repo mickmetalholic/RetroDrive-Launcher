@@ -151,7 +151,7 @@ function homeHints(): string {
   if (inputMethod === "mouse") {
     return hint("ESC", "Exit");
   }
-  return `${hint("↑ ↓", "Navigate")}${hint("ENTER", "Launch")}${hint("ESC", "Exit")}`;
+  return `${hint("← →", "Navigate")}${hint("ENTER", "Launch")}${hint("ESC", "Exit")}`;
 }
 
 function settingsHints(snapshotFocused = false): string {
@@ -221,7 +221,21 @@ function renderHome(): void {
   app.innerHTML = `
     <main class="shell home-shell ${animateScreenEnter ? "is-screen-entering" : ""}" aria-label="RetroDrive launcher">
       <header class="topbar">
-        <div class="brand">RetroDrive</div>
+        <div class="brand-group">
+          <div class="brand">RetroDrive</div>
+        </div>
+        <div class="home-summary" aria-label="Drive summary">
+          ${
+            driveBusy && !driveOverview
+              ? `<span class="summary-note">Scanning drive…</span>`
+              : `
+                <span class="summary-item"><span class="summary-value">${driveOverview ? escapeHtml(formatBytes(driveOverview.freeBytes)) : "—"}</span><span class="summary-label">free</span></span>
+                <span class="summary-item"><span class="summary-value">${driveOverview ? driveOverview.gameFiles.toLocaleString() : "—"}</span><span class="summary-label">games</span></span>
+                <span class="summary-item"><span class="summary-value">${driveOverview ? driveOverview.emulatorCount.toLocaleString() : "—"}</span><span class="summary-label">emulators</span></span>
+                ${driveBusy ? `<span class="summary-note">Scanning…</span>` : ""}
+              `
+          }
+        </div>
       </header>
 
       <section class="tiles" aria-label="Applications">
@@ -261,22 +275,6 @@ function renderHome(): void {
             <span class="tile-title">Settings</span>
           </span>
         </button>
-      </section>
-
-      <section class="home-summary" aria-label="Drive summary">
-        <article class="summary-card">
-          <div class="summary-label">Free space</div>
-          <div class="summary-value">${driveOverview ? escapeHtml(formatBytes(driveOverview.freeBytes)) : "—"}</div>
-          ${driveBusy ? `<div class="summary-note">Scanning drive…</div>` : ""}
-        </article>
-        <article class="summary-card">
-          <div class="summary-label">Games</div>
-          <div class="summary-value">${driveOverview ? driveOverview.gameFiles : "—"}</div>
-        </article>
-        <article class="summary-card">
-          <div class="summary-label">Emulators</div>
-          <div class="summary-value">${driveOverview ? driveOverview.emulatorCount : "—"}</div>
-        </article>
       </section>
 
       ${
@@ -351,7 +349,10 @@ function renderSettings(): void {
   app.innerHTML = `
     <main class="shell settings-shell ${animateScreenEnter ? "is-screen-entering" : ""}" aria-label="RetroDrive settings">
       <header class="topbar">
-        <div class="brand">RetroDrive</div>
+        <div class="brand-group">
+          <div class="brand">RetroDrive</div>
+          <span class="brand-context">Settings</span>
+        </div>
       </header>
       <nav class="settings-nav-bar ${animateSettingsTab ? "is-tab-changing" : ""}" data-active="${settingsSection}" style="--tab-index:${tabIndex}; --tab-count:${settingsSections.length}" aria-label="Settings sections">${nav}</nav>
       <section class="settings-content ${animateSettingsPanel ? "is-section-entering" : ""}" data-section="${settingsSection}">
