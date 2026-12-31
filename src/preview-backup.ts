@@ -39,6 +39,7 @@ export function sampleBackupStatus(): BackupStatus {
   ];
 
   return {
+    keepLast: 5,
     repository: "\\\\KAELTHAS\\personal_folder\\Backup\\RetroDrive\\restic",
     busy: false,
     phase: "idle",
@@ -71,9 +72,13 @@ export function sampleBackupAction(state: BackupStatus, action: string, snapshot
         bytes: 6920 * 1024 ** 2,
         addedBytes: 8 * 1024 ** 2,
       };
+      let completed = 0;
+      const snapshots = [snapshot, ...state.snapshots].filter(
+        (item) => !item.complete || ++completed <= state.keepLast,
+      );
       return {
         ...state, phase: "completed", detail: "Sample snapshot saved.",
-        snapshots: [snapshot, ...state.snapshots], snapshotId: snapshot.id,
+        snapshots, snapshotId: snapshot.id,
         lastSuccess: { ...snapshot, snapshotId: snapshot.id },
       };
     }

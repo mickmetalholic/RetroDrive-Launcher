@@ -16,7 +16,7 @@
 - S: open Settings
 - Settings keyboard ← / → or gamepad LB / RB: switch between Storage, Updates, and Backup
 - Settings Storage R or gamepad A: refresh the read-only drive scan
-- Settings Updates C or gamepad A: check for updates; I or gamepad X: install a verified update
+- In Updates, use the D-pad or left stick to move between **Check for updates** and **Install update** when an update is available. Press A to activate the highlighted button. X installs directly. On a keyboard, use Tab and Enter or press C to check and I to install.
 - Settings Backup D-pad or left stick: move focus. A opens a completed snapshot or activates the focused button. B returns from the restore dialog.
 
 ## Runtime recovery
@@ -51,7 +51,9 @@ The launcher keeps the installation on the portable drive. It preserves modified
 
 Open **Settings → Backup** and choose **Start backup**. Snapshots are stored at `\\KAELTHAS\personal_folder\Backup\RetroDrive\restic` using Windows SMB access. The NAS share permissions control who can access the backups. Games are excluded while save data, settings, programs, firmware and library artwork are retained.
 
-**Load history** shows retained versions. Open a completed snapshot and confirm **Restore copy** to restore and verify it in a separate folder. **Open restored files** lets you review or copy those files. **Cancel operation** stops a current job. See [BACKUPS.md](BACKUPS.md) for exact scope and recovery behavior.
+Each successful backup automatically keeps the latest 5 completed snapshots for that drive and removes older ones. **Cancel operation** is available until cleanup starts.
+
+**Load history** shows retained versions. Open a completed snapshot and confirm **Restore copy** to restore and verify it in a separate folder. **Open restored files** lets you review or copy those files. See [BACKUPS.md](BACKUPS.md) for exact scope and recovery behavior.
 
 ## Drive overview
 

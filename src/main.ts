@@ -167,10 +167,12 @@ function settingsHints(snapshotFocused = false): string {
   if (settingsSection === "overview") {
     actionHint = inputMethod === "gamepad" ? hint("A", "Refresh") : hint("R", "Refresh");
   } else if (settingsSection === "updates") {
-    actionHint = inputMethod === "gamepad" ? hint("A", "Check for updates") : hint("C", "Check for updates");
-    if (updateInfo?.status === "available") {
-      actionHint += inputMethod === "gamepad" ? hint("X", "Install") : hint("I", "Install");
-    }
+    const canInstall = updateInfo?.status === "available" && updateInfo.availableVersion && !updateBusy;
+    actionHint = inputMethod === "gamepad"
+      ? canInstall
+        ? `${hint("D-PAD", "Move")}${hint("A", "Select")}${hint("X", "Install")}`
+        : hint("A", "Check for updates")
+      : hint("C", "Check for updates") + (canInstall ? hint("I", "Install") : "");
   } else if (settingsSection === "backup") {
     actionHint = inputMethod === "gamepad"
       ? `${hint("D-PAD", "Move")}${hint("A", snapshotFocused ? "Open backup" : "Select")}`
@@ -327,6 +329,7 @@ function renderSettings(): void {
   const previousContent = document.querySelector<HTMLElement>(".settings-content");
   const scrollTop = previousContent?.dataset.section === settingsSection ? previousContent.scrollTop : 0;
   const backupFocus = focusedBackupControl()?.dataset.backupFocus;
+  const installFocused = document.activeElement?.matches("[data-install-update]");
   const tabIndex = settingsSections.indexOf(settingsSection);
   const showingSamples = showSampleData && settingsSection !== "updates";
   const pageError = settingsSection === "updates" && updateInfo?.detail === settingsError
@@ -357,7 +360,7 @@ function renderSettings(): void {
         ${pageError ? `<p class="settings-error">${escapeHtml(pageError)}</p>` : ""}
         ${content}
       </section>
-      <footer class="hints ${driveBusy || updateBusy ? "is-muted" : ""}">
+      <footer class="hints ${(settingsSection === "overview" && driveBusy) || (settingsSection === "updates" && updateBusy) ? "is-muted" : ""}">
         ${settingsHints()}<span class="footer-version">${updateIndicator()}RetroDrive v${escapeHtml(launcherVersion)}</span>
       </footer>
     </main>`;
@@ -411,15 +414,21 @@ function renderSettings(): void {
     const controls = availableBackupControls();
     const previous = controls.find((control) => control.dataset.backupFocus === backupFocus);
     (previous ?? controls[0])?.focus({ preventScroll: true });
-  } else if (inputMethod === "gamepad") {
-    focusSettingsAction();
+  } else if (inputMethod === "gamepad" || (settingsSection === "updates" && inputMethod === "keyboard")) {
+    focusSettingsAction(installFocused);
   }
 }
 
-function focusSettingsAction(): void {
+function focusSettingsAction(preferInstall = document.activeElement?.matches("[data-install-update]")): void {
   if (mode !== "settings" || settingsSection === "backup") return;
-  const selector = settingsSection === "overview" ? "[data-refresh-drive]" : "[data-check-update]";
-  app.querySelector<HTMLButtonElement>(selector + ":enabled")?.focus({ preventScroll: true });
+  if (settingsSection === "overview") {
+    app.querySelector<HTMLButtonElement>("[data-refresh-drive]:enabled")?.focus({ preventScroll: true });
+    return;
+  }
+  const install = preferInstall ? app.querySelector<HTMLButtonElement>("[data-install-update]:enabled") : null;
+  const button = install ?? app.querySelector<HTMLButtonElement>("[data-check-update]:enabled");
+  button?.focus({ preventScroll: true });
+  button?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function focusedBackupControl(): HTMLButtonElement | null {
@@ -562,10 +571,11 @@ function renderBackupContent(): string {
           <code class="backup-destination">${escapeHtml(state?.repository ?? "\\\\KAELTHAS\\personal_folder\\Backup\\RetroDrive\\restic")}</code>
         </div>
         <div class="backup-actions">
-          ${busy ? `<button class="secondary-button" data-backup-cancel data-backup-focus="cancel">Cancel operation</button>` : `
+          ${busy ? `<button class="secondary-button" data-backup-cancel data-backup-focus="cancel" ${disabled(state?.phase === "cleaningUp")}>Cancel operation</button>` : `
             <button class="primary-button" data-backup-action="backup" data-backup-focus="backup" ${disabled(unavailable)}>Start backup</button>`}
         </div>
       </div>
+      ${state ? `<p>Only the latest ${state.keepLast} successful backups per drive are kept. Older backups are deleted automatically.</p>` : ""}
       ${operation ? `<div class="backup-state" role="status"><strong>${escapeHtml(operation.phase.replace(/([A-Z])/g, " $1"))}</strong>${operation.detail ? `<span>${escapeHtml(operation.detail)}</span>` : ""}</div>` : ""}
       ${busy ? `<progress aria-label="Backup progress" max="100" ${state?.totalBytes ? `value="${percent}"` : ""}></progress>${state?.totalBytes ? `<div class="backup-progress-note">${state.filesDone} files · ${formatBytes(state.bytesDone)} / ${formatBytes(state.totalBytes)}</div>` : ""}` : ""}
     </section>
@@ -816,8 +826,11 @@ function confirmAction(): void {
     else void launch(selected);
   } else if (mode === "settings") {
     if (settingsSection === "overview") void refreshDriveOverview();
-    else if (settingsSection === "updates") void checkForUpdate();
-    else if (settingsSection === "backup") {
+    else if (settingsSection === "updates") {
+      const button = app.querySelector<HTMLButtonElement>(".update-actions button:enabled:focus")
+        ?? app.querySelector<HTMLButtonElement>("[data-check-update]:enabled");
+      button?.click();
+    } else if (settingsSection === "backup") {
       const control = focusedBackupControl();
       if (control) control.click();
       else moveBackupFocus(0, 1);
@@ -826,7 +839,7 @@ function confirmAction(): void {
 }
 
 function secondaryAction(): void {
-  if (mode !== "settings" || updateBusy || driveBusy) return;
+  if (mode !== "settings") return;
   if (settingsSection === "updates") void installUpdate();
   else if (settingsSection === "overview") void refreshDriveOverview();
 }
@@ -855,7 +868,10 @@ async function exitLauncher(): Promise<void> {
 window.addEventListener("keydown", (event) => {
   if (event.repeat) return;
   setInputMethod("keyboard");
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement || (settingsSection === "backup" && event.target instanceof HTMLButtonElement && ["Enter", " "].includes(event.key))) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) return;
+  if (mode === "settings" && event.target instanceof HTMLButtonElement &&
+      (settingsSection === "backup" || event.target.matches(".update-actions button")) &&
+      ["Enter", " "].includes(event.key)) return;
   if ((event.key === "s" || event.key === "S") && mode === "home") {
     openSettings();
     return;
@@ -962,9 +978,10 @@ function pollGamepads(now: number): void {
       moveHomeFocus(horizontal);
       memory.repeatAt = now + (horizontal === memory.horizontal ? 100 : 350);
     }
-    if (mode === "settings" && settingsSection === "backup" && (horizontal || vertical) &&
+    if (mode === "settings" && (horizontal || vertical) &&
         (directionChanged || now >= memory.repeatAt)) {
-      moveBackupFocus(vertical ? 0 : horizontal, vertical);
+      if (settingsSection === "backup") moveBackupFocus(vertical ? 0 : horizontal, vertical);
+      if (settingsSection === "updates") focusSettingsAction((horizontal || vertical) > 0);
       memory.repeatAt = now + (directionChanged ? 350 : 100);
     }
     const pressedEdge = (index: number) =>

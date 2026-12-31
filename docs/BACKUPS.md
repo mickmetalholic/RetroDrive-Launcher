@@ -7,7 +7,7 @@ Open **Settings → Backup**. The destination is fixed at:
 ```
 
 1. Close RetroBat, RetroArch, and any emulators running from the portable installation.
-2. Choose **Start backup**. The launcher scans and filters the source as part of the backup job. Only this action can initialize the NAS repository. **Cancel operation** stops the background job.
+2. Choose **Start backup**. The launcher scans and filters the source as part of the backup job. Only this action can initialize the NAS repository. **Cancel operation** is available until automatic cleanup begins.
 3. Use **Load history**, open a completed snapshot, and confirm **Restore copy**. **Open restored files** opens the verified copy for review.
 
 The launcher uses Windows' existing SMB access. The repository uses an empty password, so anyone with read access to the NAS repository files can read the backups. NAS failures appear on the Backup page. Backup jobs block application launching, updates and closing the launcher until the job finishes or is cancelled. A process-image check also rejects backup operations while programs below the portable `RetroBat` or `RetroArch` directory are running.
@@ -29,7 +29,9 @@ Directory junctions are recorded without traversing their targets. Only internal
 
 ## Snapshots and integrity
 
-restic 0.19.0 provides compression, content deduplication and integrity checks. A stable drive identifier groups backups across PCs. The launcher retains all snapshots.
+restic 0.19.0 provides compression, content deduplication and integrity checks. **The launcher keeps the latest 5 successful backups per drive.** A stable drive identifier groups backups across PCs, even if the files change. After saving a successful backup, the launcher automatically removes older completed snapshots for that drive and runs restic prune to reclaim unreferenced space. Shared data stays available to the retained snapshots.
+
+Failed, cancelled and incomplete backups do not trigger cleanup. Incomplete snapshots and other drives' snapshots are excluded from the limit, so history may show more than 5 entries. Once cleanup begins, let it finish. If cleanup fails, the launcher reports a warning and preserves the successful backup record. The next successful backup checks the limit again.
 
 Each attempt has a unique run tag. Only a successful restic exit followed by a completed-snapshot tag updates **Last successful backup**. Read errors produce an incomplete snapshot, never a successful result. Incomplete or interrupted attempts are not offered as restorable completed snapshots. Cancelling retains prior snapshots and removes only stale restic locks, never an active writer's lock.
 
@@ -43,4 +45,4 @@ Local tools, caches, the engine's file list and restored copies are under `Launc
 
 `pnpm prepare:backup` downloads the official Windows x64 ZIP, checks its pinned SHA-256, extracts only the executable, and verifies its executable hash. `pnpm check` and the production build prepare it automatically. Rust embeds that executable and its [BSD license](../src-tauri/resources/restic-LICENSE.txt) into the launcher. On demand it extracts the verified engine on the portable drive. Existing updaters can deliver this feature through the unchanged launcher executable allowlist; no global installation or runtime engine download is required.
 
-Tests use a separate local repository with the real restic engine. They verify exclusions, metadata and save preservation, multiple snapshots, historical restoration, junction reconstruction, source validation and cancellation.
+Tests use a separate local repository with the real restic engine. They verify exclusions, metadata and save preservation, per-drive retention, historical restoration, junction reconstruction, source validation and cancellation.
