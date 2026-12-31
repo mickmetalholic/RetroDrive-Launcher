@@ -17,6 +17,7 @@ use std::{
 
 pub const REPOSITORY: &str = r"\\KAELTHAS\personal_folder\Backup\RetroDrive\restic";
 const WORK: &str = "Launcher/data/backup";
+const KEEP_LAST: usize = 5;
 const ENGINE_HASH: &str = "40576f77c1d40245a9f4af92a0b37b0d2514e6be0dffbf16ca8855820c13693e";
 const ENGINE: &[u8] = include_bytes!("../tools/restic.exe");
 const LICENSE: &str = include_str!("../resources/restic-LICENSE.txt");
@@ -25,6 +26,8 @@ const LICENSE: &str = include_str!("../resources/restic-LICENSE.txt");
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub id: String,
+    #[serde(skip)]
+    host: String,
     pub time: String,
     pub complete: bool,
     pub files: u64,
@@ -36,6 +39,7 @@ pub struct Snapshot {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub repository: String,
+    pub keep_last: usize,
     pub busy: bool,
     pub phase: String,
     pub detail: String,
@@ -117,11 +121,12 @@ impl Manager {
         Ok(Arc::new(Self {
             state: Mutex::new(Status {
                 repository: repository.to_string_lossy().into_owned(),
+                keep_last: KEEP_LAST,
                 busy: false,
                 phase: previous
                     .as_ref()
                     .and_then(|p| p["phase"].as_str())
-                    .filter(|p| ["failed", "partial", "cancelled"].contains(p))
+                    .filter(|p| ["failed", "partial", "cancelled", "cleanupWarning"].contains(p))
                     .unwrap_or("idle")
                     .into(),
                 detail: previous
@@ -155,7 +160,11 @@ impl Manager {
         self.busy.load(Ordering::Acquire)
     }
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Release);
+        // Serialize cancellation with entering cleanup. Never kill a running prune.
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.phase != "cleaningUp" {
+            self.cancel.store(true, Ordering::Release);
+        }
     }
     pub fn backup(self: &Arc<Self>) -> Result<(), String> {
         self.start(Job::Backup)
@@ -408,6 +417,7 @@ impl Manager {
                     serde_json::from_value(v["tags"].clone()).unwrap_or_default();
                 Snapshot {
                     id: v["id"].as_str().unwrap_or("").into(),
+                    host: v["hostname"].as_str().unwrap_or("").into(),
                     time: v["time"].as_str().unwrap_or("").into(),
                     complete: tags.contains(&"retrodrive-complete".into()),
                     files: v["summary"]["total_files_processed"].as_u64().unwrap_or(0),
@@ -509,8 +519,6 @@ impl Manager {
         )
         .map_err(|e| e.to_string())?;
         self.update(|s| {
-            s.phase = "completed".into();
-            s.detail = "Snapshot saved.".into();
             s.snapshot_id = Some(snapshot.id.clone());
             s.last_success = Some(last);
             s.files_done = plan.files.len() as u64;
@@ -518,6 +526,54 @@ impl Manager {
             s.total_files = s.files_done;
             s.total_bytes = s.bytes_done;
         });
+        let completed = snapshots.iter().filter(|s| s.complete && s.host == host);
+        let cleanup = if completed.count() > KEEP_LAST {
+            self.cleanup_snapshots(&host)
+        } else {
+            Ok(())
+        };
+        self.update(|s| {
+            s.total_bytes = plan.bytes;
+            if let Err(error) = cleanup {
+                s.phase = "cleanupWarning".into();
+                s.detail = format!("Snapshot saved. Cleanup or history refresh failed. {error}");
+            } else {
+                s.phase = "completed".into();
+                s.detail = "Snapshot saved.".into();
+            }
+        });
+        Ok(())
+    }
+    fn cleanup_snapshots(self: &Arc<Self>, host: &str) -> Result<(), String> {
+        self.update(|s| {
+            s.phase = "cleaningUp".into();
+            s.detail = "Snapshot saved. Removing older backups and reclaiming space.".into();
+            s.total_bytes = 0;
+        });
+        if self.cancel.load(Ordering::Acquire) {
+            return Err("Cleanup cancelled.".into());
+        }
+        // Paths vary between runs. Only completed backups of this drive share a limit.
+        let cleanup = self.command(
+            &[
+                "forget",
+                "--host",
+                host,
+                "--tag",
+                "retrodrive,retrodrive-complete",
+                "--group-by",
+                "host",
+                "--keep-last",
+                &KEEP_LAST.to_string(),
+                "--prune",
+            ],
+            false,
+        );
+        // Forget may have succeeded even when prune failed.
+        self.update(|s| s.snapshots.clear());
+        let history = self.load_history();
+        cleanup?;
+        history?;
         Ok(())
     }
     fn check_storage(&self) -> Result<(), String> {
@@ -841,6 +897,51 @@ mod tests {
         f.manager.cancel();
         assert_eq!(f.wait().phase, "cancelled");
         assert_eq!(f.manager.status().last_success, last);
+    }
+
+    #[test]
+    fn retention_keeps_five_completed_backups_per_drive_and_restores_the_oldest_kept() {
+        let f = Fixture::new();
+        let first = f.backup();
+        let host = format!("retrodrive-{}", f.manager.drive_id);
+        for (source, tags) in [
+            ("retrodrive-other", "retrodrive,retrodrive-complete"),
+            (host.as_str(), "retrodrive"),
+        ] {
+            f.manager
+                .command(
+                    &["backup", "--host", source, "--tag", tags, "launcher.json"],
+                    false,
+                )
+                .unwrap();
+        }
+        let mut ids = vec![first.id];
+        for version in 2..=6 {
+            // Different path sets must not create separate retention groups.
+            fs::write(f.root.join(format!("version-{version}.txt")), "marker").unwrap();
+            ids.push(f.backup().id);
+        }
+        let state = f.manager.status();
+        assert_eq!(state.snapshot_id.as_ref(), ids.last());
+        assert_eq!(state.snapshots.len(), 7);
+        assert!(state
+            .snapshots
+            .iter()
+            .any(|s| !s.complete && s.host == host));
+        assert!(state.snapshots.iter().any(|s| s.host == "retrodrive-other"));
+        let kept: Vec<_> = state
+            .snapshots
+            .iter()
+            .filter(|s| s.complete && s.host == host)
+            .map(|s| &s.id)
+            .collect();
+        assert_eq!(kept, ids[1..].iter().rev().collect::<Vec<_>>());
+        f.manager.restore(ids[1].clone()).unwrap();
+        let restored = f.wait();
+        assert_eq!(restored.phase, "completed", "{}", restored.detail);
+        let root = PathBuf::from(restored.restore_path.unwrap());
+        assert!(root.join("version-2.txt").is_file());
+        assert!(!root.join("version-3.txt").exists());
     }
 
     #[test]

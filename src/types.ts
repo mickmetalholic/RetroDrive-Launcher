@@ -73,6 +73,7 @@ export interface BackupSnapshot {
   id: string; time: string; complete: boolean; files: number; bytes: number; addedBytes: number;
 }
 export interface BackupStatus {
+  keepLast: number;
   repository: string; busy: boolean; phase: string; detail: string;
   snapshots: BackupSnapshot[];
   filesDone: number; bytesDone: number; totalFiles: number; totalBytes: number;
